@@ -1,0 +1,16 @@
+.{
+    .name = .els,
+    .version = "0.1.0",
+    .fingerprint = 0xb119d4f450b3106a,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .elba = .{
+            .path = "../elba",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

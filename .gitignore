@@ -1,0 +1,38 @@
+# Zig build artifacts
+zig-out/
+zig-cache/
+.zig-cache/
+zig-pkg/
+
+# OS specific
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Compiled output
+*.o
+*.so
+*.dylib
+*.dll
+*.exe
+
+# Test output
+test_output/
+*.log
+
+# Temporary files
+*.tmp
+*.temp
+.~*
+
+# VS Code extension build output
+vscode/node_modules/
+vscode/out/
+*.vsix
+__pycache__/

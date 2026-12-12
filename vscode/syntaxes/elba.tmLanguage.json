@@ -1,0 +1,115 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Elba",
+  "scopeName": "source.elba",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#builtins" },
+    { "include": "#functions" },
+    { "include": "#constants" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.elba",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.elba",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.elba",
+              "match": "\\\\[nrt\\\\\"]"
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.integer.elba",
+          "match": "\\b(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*)\\b"
+        },
+        {
+          "name": "constant.numeric.float.elba",
+          "match": "\\b\\d[\\d_]*\\.\\d[\\d_]*([eE][+-]?\\d+)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.elba",
+          "match": "\\b(if|else|while|for|in|match|return|break|continue)\\b"
+        },
+        {
+          "name": "keyword.declaration.elba",
+          "match": "\\b(const|let|fn|struct|type|async)\\b"
+        },
+        {
+          "name": "keyword.operator.elba",
+          "match": "\\b(is|not|as|await|take|from)\\b"
+        },
+        {
+          "name": "storage.type.elba",
+          "match": "\\b(int|float|str|bool|unit)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.elba",
+          "match": "\\b(Result|Future)\\b"
+        },
+        {
+          "name": "entity.name.type.elba",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.elba",
+          "match": "\\b(print|println|str_len|str_concat|str_substring|str_char_at|str_byte_at|str_from_byte|str_split|str_trim|str_contains|read_line|get_args|read_file|write_file|file_exists|exit|assert|run_command|str_to_int|str_to_float|int_to_str|float_to_str|bool_to_str|int_to_float|float_to_int|abs|min|max|sqrt|floor|ceil|array_len|array_push|array_pop|array_slice|ok|err)\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.elba",
+          "match": "\\b(fn|async\\s+fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "2": { "name": "entity.name.function.elba" }
+          }
+        },
+        {
+          "name": "entity.name.function.method.elba",
+          "match": "(?<=\\.)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.elba",
+          "match": "\\b(true|false|null)\\b"
+        }
+      ]
+    }
+  }
+}

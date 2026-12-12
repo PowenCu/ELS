@@ -1,0 +1,106 @@
+{
+  "name": "elba",
+  "displayName": "Elba",
+  "description": "Elba language support: syntax highlighting, diagnostics, hover, completion, go-to-definition, and document symbols via the ELS language server.",
+  "version": "0.1.0",
+  "publisher": "powencu",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PowenCu/elba.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
+  "keywords": [
+    "elba",
+    "language-server",
+    "lsp"
+  ],
+  "activationEvents": [
+    "onLanguage:elba"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "elba",
+        "aliases": [
+          "Elba",
+          "elba"
+        ],
+        "extensions": [
+          ".elba"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "elba",
+        "scopeName": "source.elba",
+        "path": "./syntaxes/elba.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "elba",
+        "path": "./snippets/elba.json"
+      }
+    ],
+    "configuration": {
+      "title": "Elba",
+      "properties": {
+        "elba.server.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the ELS language server executable. Leave empty to use the bundled server (../zig-out/bin/els) or els on PATH."
+        },
+        "elba.server.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional arguments passed to the ELS server."
+        },
+        "elba.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces communication between VS Code and the ELS server."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "elba.restartServer",
+        "title": "Elba: Restart Language Server"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.3.0"
+  }
+}

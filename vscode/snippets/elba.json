@@ -1,0 +1,121 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:params}) -> ${3:Type} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Function declaration"
+  },
+  "Async function": {
+    "prefix": "afn",
+    "body": [
+      "async fn ${1:name}(${2:params}) -> ${3:Type} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Async function declaration"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "\t${2:field}: ${3:Type};",
+      "}"
+    ],
+    "description": "Struct declaration"
+  },
+  "Method": {
+    "prefix": "method",
+    "body": [
+      "fn ${1:name}(self: ${2:Type}) -> ${3:Type} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Struct method"
+  },
+  "Const": {
+    "prefix": "const",
+    "body": [
+      "const ${1:name}: ${2:Type} = ${3:value};"
+    ],
+    "description": "Constant declaration"
+  },
+  "Let": {
+    "prefix": "let",
+    "body": [
+      "let ${1:name}: ${2:Type} = ${3:value};"
+    ],
+    "description": "Mutable variable declaration"
+  },
+  "If": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "If expression"
+  },
+  "While": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "While loop"
+  },
+  "For": {
+    "prefix": "for",
+    "body": [
+      "for ${1:item} in ${2:items} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "For loop over array"
+  },
+  "For range": {
+    "prefix": "forr",
+    "body": [
+      "for ${1:i} in ${2:start}..${3:end} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "For loop over integer range"
+  },
+  "Match": {
+    "prefix": "match",
+    "body": [
+      "match ${1:expr} {",
+      "\t${2:pattern} => ${3:body},",
+      "\t_ => ${4:default},",
+      "}"
+    ],
+    "description": "Match expression"
+  },
+  "Import": {
+    "prefix": "take",
+    "body": [
+      "take \"${1:path.elba}\";"
+    ],
+    "description": "Import module"
+  },
+  "Println": {
+    "prefix": "println",
+    "body": [
+      "println(${1:value});"
+    ],
+    "description": "Print line"
+  },
+  "Main": {
+    "prefix": "main",
+    "body": [
+      "fn main() -> unit {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Main function"
+  }
+}
