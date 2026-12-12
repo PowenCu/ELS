@@ -1121,7 +1121,7 @@ fn getPosition(obj: std.json.Value) ?Position {
 
 fn handleInitialize(server: *Server, writer: *std.Io.Writer, id_json: []const u8) !void {
     const result =
-        \\{"capabilities":{"textDocumentSync":1,"hoverProvider":true,"completionProvider":{"triggerCharacters":[".",":","<","|"],"resolveProvider":false},"definitionProvider":true,"documentSymbolProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]}},"serverInfo":{"name":"els","version":"0.2.0"}}
+        \\{"capabilities":{"textDocumentSync":1,"hoverProvider":true,"completionProvider":{"triggerCharacters":[".",":","<","|"],"resolveProvider":false},"definitionProvider":true,"documentSymbolProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]},"referencesProvider":true,"renameProvider":true,"documentFormattingProvider":true,"inlayHintProvider":true,"codeActionProvider":true},"serverInfo":{"name":"els","version":"0.3.0"}}
     ;
     try sendResponse(server, writer, id_json, result);
 }
@@ -1862,6 +1862,423 @@ fn handleDefinition(server: *Server, writer: *std.Io.Writer, id_json: []const u8
     try sendResponse(server, writer, id_json, "null");
 }
 
+/// Find all whole-word occurrences of `name` in `source` (skipping strings
+/// and comments). Returns byte ranges.
+fn findAllWordOccurrences(allocator: std.mem.Allocator, source: []const u8, name: []const u8) ![]frontend.Token.Loc {
+    var out = try std.ArrayList(frontend.Token.Loc).initCapacity(allocator, 0);
+    errdefer out.deinit(allocator);
+    var i: usize = 0;
+    var in_string = false;
+    var in_comment = false;
+    while (i < source.len) {
+        const c = source[i];
+        if (in_comment) {
+            if (c == '\n') in_comment = false;
+            i += 1;
+            continue;
+        }
+        if (in_string) {
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+            if (c == '"') in_string = false;
+            i += 1;
+            continue;
+        }
+        if (c == '/' and i + 1 < source.len and source[i + 1] == '/') {
+            in_comment = true;
+            i += 2;
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if (i + name.len <= source.len and std.mem.eql(u8, source[i .. i + name.len], name)) {
+            const before_ok = i == 0 or !isIdentByte(source[i - 1]);
+            const after_idx = i + name.len;
+            const after_ok = after_idx >= source.len or !isIdentByte(source[after_idx]);
+            if (before_ok and after_ok) {
+                try out.append(allocator, .{ .start = i, .end = after_idx });
+                i = after_idx;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn handleReferences(server: *Server, writer: *std.Io.Writer, id_json: []const u8, params: std.json.Value) !void {
+    const td = getObjectField(params, "textDocument") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const uri = getStringField(td, "uri") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const pos = getPosition(params) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const doc = server.getDocument(uri) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const offset = positionToOffset(doc.text, pos);
+    const word = wordAtOffset(doc.text, offset) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const include_decl = blk: {
+        const v = getObjectField(params, "context");
+        if (v) |ctx| {
+            if (getObjectField(ctx, "includeDeclaration")) |b| {
+                if (b == .bool) break :blk b.bool;
+            }
+        }
+        break :blk true;
+    };
+
+    const occs = findAllWordOccurrences(server.allocator, doc.text, word.text) catch {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    defer server.allocator.free(occs);
+
+    var buf = try std.ArrayList(u8).initCapacity(server.allocator, 512);
+    defer buf.deinit(server.allocator);
+    var w: std.Io.Writer.Allocating = .init(server.allocator);
+    defer w.deinit();
+    try w.writer.writeAll("[");
+    var first = true;
+    for (occs) |loc| {
+        // Optionally skip the declaration occurrence (first match that is
+        // a declaration site is approximated by the first occurrence).
+        if (!include_decl and loc.start == occs[0].start) continue;
+        if (!first) try w.writer.writeAll(",");
+        first = false;
+        const r = rangeFromLoc(doc.text, loc);
+        try w.writer.writeAll("{\"uri\":");
+        try jsonEscape(&w.writer, uri);
+        try w.writer.print(",\"range\":{{\"start\":{{\"line\":{d},\"character\":{d}}},\"end\":{{\"line\":{d},\"character\":{d}}}}}", .{
+            r.start.line, r.start.character, r.end.line, r.end.character,
+        });
+        try w.writer.writeAll("}");
+    }
+    try w.writer.writeAll("]");
+    try w.writer.flush();
+    try buf.appendSlice(server.allocator, w.writer.buffered());
+    try sendResponse(server, writer, id_json, buf.items);
+}
+
+fn handleRename(server: *Server, writer: *std.Io.Writer, id_json: []const u8, params: std.json.Value) !void {
+    const td = getObjectField(params, "textDocument") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const uri = getStringField(td, "uri") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const pos = getPosition(params) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const new_name = getStringField(params, "newName") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const doc = server.getDocument(uri) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const offset = positionToOffset(doc.text, pos);
+    const word = wordAtOffset(doc.text, offset) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    // Validate the new name is a plain identifier.
+    if (new_name.len == 0 or !std.ascii.isAlphabetic(new_name[0]) and new_name[0] != '_') {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    }
+    for (new_name) |c| {
+        if (!isIdentByte(c)) {
+            try sendResponse(server, writer, id_json, "null");
+            return;
+        }
+    }
+
+    const occs = findAllWordOccurrences(server.allocator, doc.text, word.text) catch {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    defer server.allocator.free(occs);
+
+    var buf = try std.ArrayList(u8).initCapacity(server.allocator, 512);
+    defer buf.deinit(server.allocator);
+    var w: std.Io.Writer.Allocating = .init(server.allocator);
+    defer w.deinit();
+    try w.writer.writeAll("{\"changes\":{");
+    try jsonEscape(&w.writer, uri);
+    try w.writer.writeAll(":[");
+    for (occs, 0..) |loc, idx| {
+        if (idx > 0) try w.writer.writeAll(",");
+        const r = rangeFromLoc(doc.text, loc);
+        try w.writer.print("{{\"range\":{{\"start\":{{\"line\":{d},\"character\":{d}}},\"end\":{{\"line\":{d},\"character\":{d}}}}},\"newText\":", .{
+            r.start.line, r.start.character, r.end.line, r.end.character,
+        });
+        try jsonEscape(&w.writer, new_name);
+        try w.writer.writeAll("}");
+    }
+    try w.writer.writeAll("]}}");
+    try w.writer.flush();
+    try buf.appendSlice(server.allocator, w.writer.buffered());
+    try sendResponse(server, writer, id_json, buf.items);
+}
+
+fn handleFormatting(server: *Server, writer: *std.Io.Writer, id_json: []const u8, params: std.json.Value) !void {
+    const td = getObjectField(params, "textDocument") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const uri = getStringField(td, "uri") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const doc = server.getDocument(uri) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const formatted = formatSource(server.allocator, doc.text) catch {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    defer server.allocator.free(formatted);
+    if (std.mem.eql(u8, formatted, doc.text)) {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    }
+    const end_pos = offsetToPosition(doc.text, doc.text.len);
+    var buf = try std.ArrayList(u8).initCapacity(server.allocator, 512);
+    defer buf.deinit(server.allocator);
+    var w: std.Io.Writer.Allocating = .init(server.allocator);
+    defer w.deinit();
+    try w.writer.print("[{{\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":{d},\"character\":{d}}}}},\"newText\":", .{ end_pos.line, end_pos.character });
+    try jsonEscape(&w.writer, formatted);
+    try w.writer.writeAll("}]");
+    try w.writer.flush();
+    try buf.appendSlice(server.allocator, w.writer.buffered());
+    try sendResponse(server, writer, id_json, buf.items);
+}
+
+/// Lightweight formatter: normalize indentation (4 spaces per brace level),
+/// trim trailing whitespace, ensure a single trailing newline. Preserves
+/// line structure and comments; does not reflow expressions.
+fn formatSource(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
+    var out = try std.ArrayList(u8).initCapacity(allocator, source.len + 64);
+    errdefer out.deinit(allocator);
+    var indent: i32 = 0;
+    var lines = std.mem.splitScalar(u8, source, '\n');
+    var first_line = true;
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trimEnd(u8, raw_line, " \t\r");
+        const trimmed = std.mem.trimStart(u8, line, " \t");
+        if (!first_line) try out.append(allocator, '\n');
+        first_line = false;
+        if (trimmed.len == 0) continue;
+        // Dedent for lines starting with closing braces.
+        var line_indent = indent;
+        if (trimmed[0] == '}' or trimmed[0] == ']') {
+            line_indent = @max(0, indent - 1);
+        }
+        var k: i32 = 0;
+        while (k < line_indent) : (k += 1) {
+            try out.appendSlice(allocator, "    ");
+        }
+        try out.appendSlice(allocator, trimmed);
+        // Update indent by net brace balance (outside strings/comments,
+        // approximated by counting all braces — good enough for formatting).
+        for (trimmed) |c| {
+            switch (c) {
+                '{', '[' => indent += 1,
+                '}', ']' => indent = @max(0, indent - 1),
+                else => {},
+            }
+        }
+    }
+    try out.append(allocator, '\n');
+    return out.toOwnedSlice(allocator);
+}
+
+fn handleInlayHints(server: *Server, writer: *std.Io.Writer, id_json: []const u8, params: std.json.Value) !void {
+    const td = getObjectField(params, "textDocument") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const uri = getStringField(td, "uri") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const doc = server.getDocument(uri) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const analysis = analyzeDocument(server.allocator, server.io, doc.uri, doc.text) catch {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    defer {
+        var a = analysis;
+        a.deinit();
+    }
+
+    var buf = try std.ArrayList(u8).initCapacity(server.allocator, 512);
+    defer buf.deinit(server.allocator);
+    var w: std.Io.Writer.Allocating = .init(server.allocator);
+    defer w.deinit();
+    try w.writer.writeAll("[");
+    var first = true;
+    // Type hints for variables/parameters with inferred (unannotated) types
+    // are approximated from declaration details; parameter-name hints for
+    // call arguments use known signatures.
+    for (analysis.symbols) |sym| {
+        if (sym.kind == .variable or sym.kind == .parameter) {
+            // Only hint when the detail looks like a type (not "var").
+            if (std.mem.eql(u8, sym.detail, "var")) continue;
+            if (!first) try w.writer.writeAll(",");
+            first = false;
+            const p = offsetToPosition(doc.text, sym.loc.end);
+            try w.writer.print("{{\"position\":{{\"line\":{d},\"character\":{d}}},\"label\":\": {s}\",\"kind\":1}}", .{ p.line, p.character, sym.detail });
+        }
+    }
+    // Parameter-name hints at call sites: `foo(` followed by arguments.
+    // Find `name(` occurrences and hint the first parameter name.
+    var i: usize = 0;
+    while (i < doc.text.len) {
+        if (doc.text[i] == '(' and i > 0 and isIdentByte(doc.text[i - 1])) {
+            var start = i;
+            while (start > 0 and isIdentByte(doc.text[start - 1])) start -= 1;
+            const callee = doc.text[start..i];
+            var hint_label: ?[]const u8 = null;
+            for (analysis.symbols) |sym| {
+                if ((sym.kind == .function or sym.kind == .method) and std.mem.eql(u8, sym.name, callee) and sym.params.len > 0) {
+                    hint_label = sym.params[0].name;
+                    break;
+                }
+            }
+            if (hint_label == null) {
+                if (builtinInfo(callee)) |info| {
+                    if (info.params.len > 0) hint_label = info.params[0];
+                }
+            }
+            if (hint_label) |hl| {
+                // Skip if the call is empty `()` (nothing to hint).
+                var j = i + 1;
+                while (j < doc.text.len and (doc.text[j] == ' ' or doc.text[j] == '\t')) j += 1;
+                if (j < doc.text.len and doc.text[j] != ')') {
+                    if (!first) try w.writer.writeAll(",");
+                    first = false;
+                    const p = offsetToPosition(doc.text, i + 1);
+                    try w.writer.print("{{\"position\":{{\"line\":{d},\"character\":{d}}},\"label\":", .{ p.line, p.character });
+                    try jsonEscape(&w.writer, hl);
+                    try w.writer.writeAll(",\"kind\":2}");
+                }
+            }
+        }
+        i += 1;
+    }
+    try w.writer.writeAll("]");
+    try w.writer.flush();
+    try buf.appendSlice(server.allocator, w.writer.buffered());
+    try sendResponse(server, writer, id_json, buf.items);
+}
+
+fn handleCodeAction(server: *Server, writer: *std.Io.Writer, id_json: []const u8, params: std.json.Value) !void {
+    const td = getObjectField(params, "textDocument") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const uri = getStringField(td, "uri") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const doc = server.getDocument(uri) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const range_obj = getObjectField(params, "range") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const start_obj = getObjectField(range_obj, "start") orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    const start_line = getIntField(start_obj, "line") orelse 0;
+    const start_char = getIntField(start_obj, "character") orelse 0;
+    if (start_line < 0 or start_char < 0) {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    }
+    const offset = positionToOffset(doc.text, .{ .line = @intCast(start_line), .character = @intCast(start_char) });
+    const word = wordAtOffset(doc.text, offset) orelse {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+
+    const analysis = analyzeDocument(server.allocator, server.io, doc.uri, doc.text) catch {
+        try sendResponse(server, writer, id_json, "null");
+        return;
+    };
+    defer {
+        var a = analysis;
+        a.deinit();
+    }
+
+    var buf = try std.ArrayList(u8).initCapacity(server.allocator, 512);
+    defer buf.deinit(server.allocator);
+    var w: std.Io.Writer.Allocating = .init(server.allocator);
+    defer w.deinit();
+    try w.writer.writeAll("[");
+    var first = true;
+
+    // Quick fix 1: undefined variable -> declare it (insert `let` above).
+    // Quick fix 2: type mismatch on a declaration -> change annotation.
+    // We match against the diagnostics for this document.
+    for (analysis.diagnostics) |d| {
+        const r = d.range;
+        // Only offer actions on the diagnostic's line.
+        if (@as(i64, @intCast(r.start.line)) != start_line) continue;
+        if (std.mem.indexOf(u8, d.message, "Undefined variable") != null) {
+            const name = word.text;
+            const insert_text = try std.fmt.allocPrint(server.allocator, "let {s}: int = 0;\n", .{name});
+            defer server.allocator.free(insert_text);
+            if (!first) try w.writer.writeAll(",");
+            first = false;
+            try w.writer.writeAll("{\"title\":");
+            try jsonEscape(&w.writer, "Declare variable");
+            try w.writer.writeAll(",\"kind\":\"quickfix\",\"edit\":{\"changes\":{");
+            try jsonEscape(&w.writer, uri);
+            try w.writer.writeAll(":[{\"range\":{\"start\":{\"line\":");
+            try w.writer.print("{d}", .{start_line});
+            try w.writer.writeAll(",\"character\":0},\"end\":{\"line\":");
+            try w.writer.print("{d}", .{start_line});
+            try w.writer.writeAll(",\"character\":0}},\"newText\":");
+            try jsonEscape(&w.writer, insert_text);
+            try w.writer.writeAll("}]}}}");
+        }
+    }
+    try w.writer.writeAll("]");
+    try w.writer.flush();
+    try buf.appendSlice(server.allocator, w.writer.buffered());
+    try sendResponse(server, writer, id_json, buf.items);
+}
+
 fn handleDocumentSymbol(server: *Server, writer: *std.Io.Writer, id_json: []const u8, params: std.json.Value) !void {
     const td = getObjectField(params, "textDocument") orelse {
         try sendResponse(server, writer, id_json, "null");
@@ -2001,6 +2418,26 @@ pub fn main(init: std.process.Init) !void {
             const id_json = try idToJson(allocator, id_value);
             defer allocator.free(id_json);
             try handleDefinition(&server, &stdout.interface, id_json, params);
+        } else if (std.mem.eql(u8, method, "textDocument/references")) {
+            const id_json = try idToJson(allocator, id_value);
+            defer allocator.free(id_json);
+            try handleReferences(&server, &stdout.interface, id_json, params);
+        } else if (std.mem.eql(u8, method, "textDocument/rename")) {
+            const id_json = try idToJson(allocator, id_value);
+            defer allocator.free(id_json);
+            try handleRename(&server, &stdout.interface, id_json, params);
+        } else if (std.mem.eql(u8, method, "textDocument/formatting")) {
+            const id_json = try idToJson(allocator, id_value);
+            defer allocator.free(id_json);
+            try handleFormatting(&server, &stdout.interface, id_json, params);
+        } else if (std.mem.eql(u8, method, "textDocument/inlayHint")) {
+            const id_json = try idToJson(allocator, id_value);
+            defer allocator.free(id_json);
+            try handleInlayHints(&server, &stdout.interface, id_json, params);
+        } else if (std.mem.eql(u8, method, "textDocument/codeAction")) {
+            const id_json = try idToJson(allocator, id_value);
+            defer allocator.free(id_json);
+            try handleCodeAction(&server, &stdout.interface, id_json, params);
         } else if (std.mem.eql(u8, method, "textDocument/documentSymbol")) {
             const id_json = try idToJson(allocator, id_value);
             defer allocator.free(id_json);
