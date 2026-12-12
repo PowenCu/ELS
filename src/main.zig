@@ -457,28 +457,44 @@ fn isIdentByte(c: u8) bool {
 const DiagCollector = struct {
     allocator: std.mem.Allocator,
     messages: std.ArrayList([]u8),
+    spans: std.ArrayList(frontend.ast.Span),
 
     fn init(allocator: std.mem.Allocator) DiagCollector {
         return .{
             .allocator = allocator,
             .messages = std.ArrayList([]u8).initCapacity(allocator, 0) catch unreachable,
+            .spans = std.ArrayList(frontend.ast.Span).initCapacity(allocator, 0) catch unreachable,
         };
     }
 
     fn deinit(self: *DiagCollector) void {
         for (self.messages.items) |m| self.allocator.free(m);
         self.messages.deinit(self.allocator);
+        self.spans.deinit(self.allocator);
     }
 
-    fn sink(message: []const u8) void {
+    fn sink(message: []const u8, span: frontend.ast.Span) void {
         const self: *DiagCollector = @ptrCast(@alignCast(current_collector.?));
         const trimmed = std.mem.trimEnd(u8, message, "\n");
         const duped = self.allocator.dupe(u8, trimmed) catch return;
-        self.messages.append(self.allocator, duped) catch self.allocator.free(duped);
+        self.messages.append(self.allocator, duped) catch {
+            self.allocator.free(duped);
+            return;
+        };
+        self.spans.append(self.allocator, span) catch {};
     }
 };
 
 var current_collector: ?*DiagCollector = null;
+
+/// Diagnostic range: prefer the typechecker's span when present,
+/// otherwise fall back to the statement-name heuristic.
+fn diagRangeFor(source: []const u8, stmt: *const Stmt, span: frontend.ast.Span) Range {
+    if (span.end > span.start and span.end <= source.len) {
+        return rangeFromLoc(source, .{ .start = span.start, .end = span.end });
+    }
+    return rangeFromLoc(source, findTypeErrorLoc(source, stmt));
+}
 
 fn cleanDiagMessage(msg: []const u8) []const u8 {
     // Strip the "Type error: " prefix for a cleaner editor message.
@@ -624,7 +640,7 @@ fn analyzeDocument(allocator: std.mem.Allocator, io: std.Io, uri: []const u8, so
                     const raw = collector.messages.items[idx];
                     const msg = try allocator.dupe(u8, cleanDiagMessage(raw));
                     try diagnostics.append(allocator, .{
-                        .range = rangeFromLoc(source, findTypeErrorLoc(source, stmt)),
+                        .range = diagRangeFor(source, stmt, collector.spans.items[idx]),
                         .severity = 1,
                         .message = msg,
                         .code = diagCodeForMessage(raw),
@@ -660,7 +676,7 @@ fn analyzeDocument(allocator: std.mem.Allocator, io: std.Io, uri: []const u8, so
                         const raw = collector.messages.items[idx];
                         const msg = try allocator.dupe(u8, cleanDiagMessage(raw));
                         try diagnostics.append(allocator, .{
-                            .range = rangeFromLoc(source, findTypeErrorLoc(source, stmt)),
+                            .range = diagRangeFor(source, stmt, collector.spans.items[idx]),
                             .severity = 1,
                             .message = msg,
                             .code = diagCodeForMessage(raw),
